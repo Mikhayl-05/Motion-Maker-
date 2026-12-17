@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --mm-canvas: #080808;
+  --mm-surface: #111111;
+  --mm-surface-elevated: #181818;
+  --mm-border: #242424;
+  --mm-text-primary: #ffffff;
+  --mm-text-secondary: #a1a1aa;
+  --mm-text-muted: #71717a;
+  --mm-accent: #8b5cf6;
+  --mm-accent-hover: #7c3aed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--mm-canvas);
+  color: var(--mm-text-primary);
+  font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle custom scrollbars for dark studio panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0a0a0a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #262626;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
