@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFile, spawn, type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
+import type {ActiveRenderConfig} from './src/engine/types';
+import {detectSystemGpuProfile, normalizeRenderOptions, resolveRenderPlan} from './scripts/gpu-profile';
 
 const execFileAsync = promisify(execFile);
 
@@ -28,6 +30,9 @@ interface RenderJobState {
   message: string;
   error: string | null;
   startedAt: string | null;
+  elapsedSec: number;
+  renderFps: number;
+  activeConfig: ActiveRenderConfig | null;
   logs: string[];
 }
 
@@ -52,6 +57,9 @@ const renderState: RenderJobState = {
   message: 'Idle',
   error: null,
   startedAt: null,
+  elapsedSec: 0,
+  renderFps: 0,
+  activeConfig: null,
   logs: [],
 };
 
@@ -181,9 +189,10 @@ async function startServer() {
   app.use(express.json({limit: '35mb'}));
 
   app.get('/api/system/capabilities', async (_req, res) => {
-    const [ffmpegAvailable, ffprobeAvailable] = await Promise.all([
+    const [ffmpegAvailable, ffprobeAvailable, gpu] = await Promise.all([
       checkBinary('ffmpeg'),
       checkBinary('ffprobe'),
+      detectSystemGpuProfile(),
     ]);
     const remotionDir = path.resolve(rootDir, 'node_modules/.remotion');
     const remotionBrowserReady = fs.existsSync(remotionDir);
@@ -193,6 +202,7 @@ async function startServer() {
       ffprobeAvailable,
       remotionBrowserReady,
       renderSupported: ffmpegAvailable,
+      gpu,
     });
   });
 
@@ -424,11 +434,27 @@ async function startServer() {
     res.json({deleted: true});
   });
 
-  app.post('/api/video/render', (req, res) => {
+  app.post('/api/video/render', async (req, res) => {
     if (renderState.inProgress) {
       res.status(409).json({error: 'A render job is already in progress'});
       return;
     }
+
+    const body = (req.body ?? {}) as {
+      compositionId?: string;
+      outputFileName?: string;
+      audioSrc?: string;
+      audioVolume?: number;
+      enableAudio?: boolean;
+      fadeInFrames?: number;
+      fadeOutFrames?: number;
+      gpuMode?: string;
+      glRenderer?: string;
+      hardwareAcceleration?: string;
+      encoderHint?: string;
+      concurrency?: string | number;
+      qualityPreset?: string;
+    };
 
     const {
       compositionId,
@@ -438,15 +464,7 @@ async function startServer() {
       enableAudio,
       fadeInFrames,
       fadeOutFrames,
-    } = (req.body ?? {}) as {
-      compositionId?: string;
-      outputFileName?: string;
-      audioSrc?: string;
-      audioVolume?: number;
-      enableAudio?: boolean;
-      fadeInFrames?: number;
-      fadeOutFrames?: number;
-    };
+    } = body;
 
     if (typeof compositionId !== 'string' || !SAFE_COMPOSITION_ID.test(compositionId)) {
       res.status(400).json({error: 'Invalid compositionId'});
@@ -477,6 +495,17 @@ async function startServer() {
         ? Math.max(0, Math.min(600, Math.round(fadeOutFrames)))
         : 30;
 
+    const gpuOptions = normalizeRenderOptions({
+      gpuMode: body.gpuMode,
+      glRenderer: body.glRenderer,
+      hardwareAcceleration: body.hardwareAcceleration,
+      encoderHint: body.encoderHint,
+      concurrency: body.concurrency,
+      qualityPreset: body.qualityPreset,
+    });
+    const gpuProfile = await detectSystemGpuProfile();
+    const resolvedPlan = resolveRenderPlan(gpuOptions, gpuProfile);
+
     renderState.inProgress = true;
     renderState.compositionId = compositionId;
     renderState.outputFileName = safeOutput;
@@ -487,6 +516,9 @@ async function startServer() {
     renderState.message = 'Starting Remotion render';
     renderState.error = null;
     renderState.startedAt = new Date().toISOString();
+    renderState.elapsedSec = 0;
+    renderState.renderFps = 0;
+    renderState.activeConfig = resolvedPlan.config;
     renderState.logs = [];
 
     const env: NodeJS.ProcessEnv = {
@@ -498,6 +530,13 @@ async function startServer() {
       MOTION_MAKER_ENABLE_AUDIO: enableAudio === false ? 'false' : 'true',
       MOTION_MAKER_FADE_IN_FRAMES: String(safeFadeIn),
       MOTION_MAKER_FADE_OUT_FRAMES: String(safeFadeOut),
+      MOTION_MAKER_GPU_MODE: gpuOptions.gpuMode,
+      MOTION_MAKER_GL: gpuOptions.glRenderer,
+      MOTION_MAKER_HW_ACCEL: gpuOptions.hardwareAcceleration,
+      MOTION_MAKER_ENCODER: gpuOptions.encoderHint,
+      MOTION_MAKER_CONCURRENCY:
+        gpuOptions.concurrency === 'auto' ? 'auto' : String(gpuOptions.concurrency),
+      MOTION_MAKER_QUALITY: gpuOptions.qualityPreset,
     };
 
     const localTsx = path.resolve(rootDir, 'node_modules/.bin/tsx');
@@ -517,20 +556,30 @@ async function startServer() {
       const text = chunk.toString();
       for (const line of text.split('\n')) {
         pushRenderLog(line);
+        if (line.startsWith('Render plan: ')) {
+          try {
+            renderState.activeConfig = JSON.parse(line.slice('Render plan: '.length)) as ActiveRenderConfig;
+          } catch {
+            // ignore malformed plan line
+          }
+        }
       }
-      const match = /Render progress:\s*(\d+)%\s*\(rendered\s*(\d+)\/(\d+),\s*encoded\s*(\d+)\/(\d+)\)/.exec(
-        text,
-      );
+      const match =
+        /Render progress:\s*(\d+)%\s*\(rendered\s*(\d+)\/(\d+),\s*encoded\s*(\d+)\/(\d+)(?:,\s*speed\s*([\d.]+)\s*fps,\s*elapsed\s*([\d.]+)s)?\)/.exec(
+          text,
+        );
       if (match) {
         renderState.progress = Number(match[1]);
         renderState.renderedFrames = Number(match[2]);
         renderState.totalFrames = Number(match[3]);
         renderState.encodedFrames = Number(match[4]);
+        if (match[6]) renderState.renderFps = Number(match[6]);
+        if (match[7]) renderState.elapsedSec = Number(match[7]);
         renderState.message = `Rendering frames (${renderState.progress}%)`;
       } else if (text.includes('Bundling')) {
         renderState.message = 'Bundling Remotion project';
       } else if (text.includes('Selecting')) {
-        renderState.message = 'Initializing composition';
+        renderState.message = `Initializing Chromium (${resolvedPlan.config.gl})`;
       } else if (text.includes('Rendered MP4 saved')) {
         renderState.message = 'Verifying MP4 stream';
       }
@@ -568,7 +617,12 @@ async function startServer() {
       }
     });
 
-    res.json({started: true, compositionId, outputFileName: safeOutput});
+    res.json({
+      started: true,
+      compositionId,
+      outputFileName: safeOutput,
+      activeConfig: resolvedPlan.config,
+    });
   });
 
   app.post('/api/video/cancel', (_req, res) => {

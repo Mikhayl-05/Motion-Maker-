@@ -5,6 +5,7 @@ import {DEFAULT_PROJECT_ID, VIDEO_PROJECTS, getVideoProjectById} from '../../pro
 import type {
   AssetItem,
   AudioTrackItem,
+  RenderOptions,
   SystemCapabilities,
   VideoCompositionProps,
   VideoStatusResponse,
@@ -40,6 +41,34 @@ export const StudioWorkspace: React.FC = () => {
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [status, setStatus] = useState<VideoStatusResponse | null>(null);
   const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
+  const [renderOptions, setRenderOptions] = useState<RenderOptions>(() => {
+    const defaults: RenderOptions = {
+      gpuMode: 'auto',
+      glRenderer: 'auto',
+      hardwareAcceleration: 'auto',
+      encoderHint: 'auto',
+      concurrency: 'auto',
+      qualityPreset: 'default',
+    };
+    try {
+      const saved = window.localStorage.getItem('mm-render-options');
+      if (saved) {
+        return {...defaults, ...(JSON.parse(saved) as Partial<RenderOptions>)};
+      }
+    } catch {
+      // ignore localStorage read failure
+    }
+    return defaults;
+  });
+
+  const handleRenderOptionsChange = useCallback((next: RenderOptions) => {
+    setRenderOptions(next);
+    try {
+      window.localStorage.setItem('mm-render-options', JSON.stringify(next));
+    } catch {
+      // ignore localStorage write failure
+    }
+  }, []);
 
   // Sync audio defaults when switching active project
   useEffect(() => {
@@ -177,6 +206,12 @@ export const StudioWorkspace: React.FC = () => {
           enableAudio: audioEnabled,
           fadeInFrames,
           fadeOutFrames,
+          gpuMode: renderOptions.gpuMode,
+          glRenderer: renderOptions.glRenderer,
+          hardwareAcceleration: renderOptions.hardwareAcceleration,
+          encoderHint: renderOptions.encoderHint,
+          concurrency: renderOptions.concurrency,
+          qualityPreset: renderOptions.qualityPreset,
         }),
       });
       if (res.ok) {
@@ -386,6 +421,8 @@ export const StudioWorkspace: React.FC = () => {
                 project={project}
                 status={status}
                 capabilities={capabilities}
+                renderOptions={renderOptions}
+                onRenderOptionsChange={handleRenderOptionsChange}
                 onTriggerRender={triggerRender}
                 onCancelRender={cancelRender}
                 onPreviewMp4={() => setViewMode('mp4')}

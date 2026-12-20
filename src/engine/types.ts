@@ -50,6 +50,62 @@ export interface ProbeInfo {
   nbFrames: number;
 }
 
+export type GpuRenderMode = 'auto' | 'gpu-max' | 'cpu-safe';
+
+export type GlRendererOption =
+  | 'auto'
+  | 'vulkan'
+  | 'angle-egl'
+  | 'egl'
+  | 'angle'
+  | 'swangle'
+  | 'swiftshader';
+
+export type HardwareAccelOption = 'auto' | 'if-possible' | 'required' | 'disable';
+
+export type QualityPresetOption = 'default' | 'draft' | 'high' | 'ultra';
+
+export type EncoderHintOption = 'auto' | 'nvenc' | 'vaapi' | 'libx264';
+
+export interface RenderOptions {
+  gpuMode: GpuRenderMode;
+  glRenderer: GlRendererOption;
+  hardwareAcceleration: HardwareAccelOption;
+  encoderHint: EncoderHintOption;
+  concurrency: 'auto' | number;
+  qualityPreset: QualityPresetOption;
+}
+
+export interface ActiveRenderConfig {
+  gpuMode: GpuRenderMode;
+  gl: Exclude<GlRendererOption, 'auto'>;
+  hardwareAcceleration: Exclude<HardwareAccelOption, 'auto'>;
+  encoder: string;
+  concurrency: number;
+  qualityPreset: QualityPresetOption;
+  videoBitrate: string | null;
+  jpegQuality: number;
+}
+
+export interface GpuProfile {
+  vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'software' | 'unknown';
+  gpuAvailable: boolean;
+  gpuName: string | null;
+  driverVersion: string | null;
+  vram: string | null;
+  driDevices: string[];
+  vulkanAvailable: boolean;
+  hwEncoders: string[];
+  cpuCount: number;
+  totalMemoryGb: number;
+  platform: string;
+  arch: string;
+  recommendedGl: Exclude<GlRendererOption, 'auto'>;
+  recommendedHardwareAcceleration: Exclude<HardwareAccelOption, 'auto'>;
+  recommendedEncoder: string;
+  recommendedConcurrency: number;
+}
+
 export interface RenderStatus {
   inProgress: boolean;
   compositionId: string | null;
@@ -61,6 +117,9 @@ export interface RenderStatus {
   message: string;
   error: string | null;
   startedAt: string | null;
+  elapsedSec: number;
+  renderFps: number;
+  activeConfig: ActiveRenderConfig | null;
   logs: string[];
 }
 
@@ -95,4 +154,5 @@ export interface SystemCapabilities {
   ffprobeAvailable: boolean;
   remotionBrowserReady: boolean;
   renderSupported: boolean;
+  gpu: GpuProfile;
 }
