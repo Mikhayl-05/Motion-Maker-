@@ -4,7 +4,7 @@ import path from 'node:path';
 import {execFile, spawn, type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import type {ActiveRenderConfig} from './src/engine/types';
-import {detectSystemGpuProfile, normalizeRenderOptions, resolveRenderPlan} from './scripts/gpu-profile';
+import {detectSystemGpuProfile, normalizeRenderOptions, resolveRenderPlan} from './scripts/gpu-profile.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -644,7 +644,9 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(rootDir, 'dist');
+    const publicDir = path.resolve(rootDir, 'public');
     app.use(express.static(distDir));
+    app.use(express.static(publicDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
